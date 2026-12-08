@@ -136,6 +136,7 @@ jobs:
           python3 idwalk.py             --shard ${{ inputs.shard }} --of ${{ inputs.shards }}             ${WALK_BUDGET:+--budget $WALK_BUDGET}             ${WALK_HAND:+--hand $WALK_HAND}             --pause "${{ inputs.pause }}"             --out walked.txt --report packs/idprobe.json > /dev/null
 
       - name: Fetch this shard, reading in the gaps
+        id: fetch
         if: steps.go.outputs.go == 'yes'
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -209,13 +210,30 @@ jobs:
           [ -s targets.txt ] && NAMED="--targets targets.txt"
 
           echo "fetching ${NAMED:+the named list }${NAMED:+${WINDOW:+and }}${WINDOW:+the window ${DATE_FROM:-last ${{ inputs.days }} day(s)}${DATE_TO:+ to $DATE_TO}}"
+          # EXIT 3: EIS ANSWERED NONE OF THIS SHARD'S TARGETS. The probe above can pass and
+          # the address still go silent a minute later. Before the last draw that hands the
+          # shard on: green, no artifact, and the next draw fetches it from another address.
+          # A red draw here used to turn the whole run red on nights the next draw delivered
+          # every tender. On the last draw nobody is left to take it, so it stays red.
+          # LAST_DRAW is the number of draws eis-shard-chain.yml chains.
+          LAST_DRAW=3
+          set +e
           python3 batch.py --out packs $ARCH $NAMED $WINDOW \
             --llm-max-files "${{ inputs.llm_max_files }}" \
             --shard ${{ inputs.shard }} --of ${{ inputs.shards }}
+          code=$?
+          set -e
+          if [ "$code" -eq 3 ] && [ "${{ inputs.draw }}" -lt "$LAST_DRAW" ]; then
+            echo "::warning::EIS answered none of shard ${{ inputs.shard }}'s targets on this address — handing it to draw $(( ${{ inputs.draw }} + 1 ))"
+            echo "refused=yes" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          exit "$code"
 
       - name: Upload the text
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        if: ${{ steps.go.outputs.go == 'yes' && success() }}
+        # Not after a hand-over: this artifact is what tells the next draw to stand down.
+        if: ${{ steps.go.outputs.go == 'yes' && steps.fetch.outputs.refused != 'yes' && success() }}
         with:
           name: eis-batch-shard-${{ inputs.shard }}
           path: |
@@ -242,7 +260,7 @@ jobs:
       # HAVE_GRAPH is empty, the step does not run, and the workflow stays usable by anyone
       # without carrying anybody's addresses.
       - name: Deliver the text where the reader can reach it
-        if: ${{ steps.go.outputs.go == 'yes' && success() && env.HAVE_GRAPH == 'true' }}
+        if: ${{ steps.go.outputs.go == 'yes' && steps.fetch.outputs.refused != 'yes' && success() && env.HAVE_GRAPH == 'true' }}
         env:
           HAVE_GRAPH: ${{ secrets.GRAPH_DRIVE_ID != '' }}
           GRAPH_TENANT_ID: ${{ secrets.GRAPH_TENANT_ID }}

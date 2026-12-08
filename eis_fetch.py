@@ -114,6 +114,15 @@ class Fail(Exception):
     """Anything that must stop the run. There is no partial success."""
 
 
+class Unanswered(Fail):
+    """EIS did not answer this address at all, six times over -- no page of any kind.
+
+    A fact about the runner, not the tender: EIS stops answering part of the cloud address
+    space at TCP, sometimes after `eis_tool.py probe` has passed. A caller that sees only this
+    for a whole shard hands the shard to another address instead of recording it as failed.
+    """
+
+
 class Withdrawn(Fail):
     """EIS itself says there is nothing here — not this tool failing to reach it.
 
@@ -663,9 +672,10 @@ def fetch(url, out_dir, sections=None, register_uuid=None, rules=None):
         else:
             kept = (" EIS did not answer at all. If IUB is reachable in the same run, this is "
                     "EIS refusing this address, not an egress problem.")
-        raise Fail("%s: EIS never returned the procurement page in 6 attempts (last: %s). "
-                   "This is a fetch failure, not proof that the tender is unpublished.%s"
-                   % (page_url, last or "no response at all", kept))
+        raise (Fail if html else Unanswered)(
+            "%s: EIS never returned the procurement page in 6 attempts (last: %s). "
+            "This is a fetch failure, not proof that the tender is unpublished.%s"
+            % (page_url, last or "no response at all", kept))
     token_match = TOKEN_RE.search(html)
     if not token_match:
         raise Fail("no __RequestVerificationToken on the procurement page")

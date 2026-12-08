@@ -393,6 +393,16 @@ the register answers all of them. A runner's address is fixed for the life of it
 the only way to draw again is a new job — which is why the workflows run sequential draws,
 and why a batch of tenders is one job rather than twenty.
 
+**An address can go silent after the probe passed.** `eis_tool.py probe` asks once, at the
+start; on 2026-12-01, 04, 05 and 06 a draw passed it and then EIS answered none of the shard's
+tenders, six attempts each, for 46 to 86 minutes. A tender EIS did not answer at all raises
+`eis_fetch.Unanswered`, a `Fail` a caller can tell apart from a page that came back wrong. When
+nothing was read and every failure was that, `batch.py` exits **3**. Before the last draw the
+workflow then hands the shard on: the draw ends green with a warning, uploads and delivers nothing,
+and the next draw fetches the shard from another address. The last draw has nobody to hand to, so
+exit 3 stays red there. A shard that read even one tender, or failed one any other way, exits as
+before.
+
 ## Scans, and the account this does not need
 
 There is no model in extraction. `assist.py` is a quarantined fallback that reads **only**

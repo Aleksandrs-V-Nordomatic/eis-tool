@@ -53,6 +53,9 @@ import eis_tool
 import net
 import selection
 
+# The exit for a shard this address could not fetch at all: EIS answered none of its targets.
+# eis-shard.yml reads it to hand the shard to the next draw.
+EXIT_REFUSED = 3
 
 # WHAT A TENDER WILL WEIGH, GUESSED FROM WHAT THE REGISTER ALREADY SAYS.
 #
@@ -408,10 +411,13 @@ def write_accounts(out, day_targets, failed, withdrawn):
     return body
 
 
-def run(targets, out, llm_max_files=None, workers=1, sections=None, uuids=None, rules=None):
+def run(targets, out, llm_max_files=None, workers=1, sections=None, uuids=None, rules=None,
+        unanswered=None):
     """Download in order, post-process behind it. Returns (done, failed).
 
-    `rules` is the document rules file as a dict; None takes every file of every record."""
+    `rules` is the document rules file as a dict; None takes every file of every record.
+    `unanswered`, a list when given, also receives the URL of every target EIS did not answer
+    at all (`eis_fetch.Unanswered`); those stay in `failed` as well."""
     out = os.path.abspath(out)
     os.makedirs(out, exist_ok=True)
     work = queue_mod.Queue()
@@ -486,6 +492,8 @@ def run(targets, out, llm_max_files=None, workers=1, sections=None, uuids=None, 
             say("  WITHDRAWN %s — %s" % (pid, str(exc)[:100]))
             continue
         except eis_fetch.Fail as exc:
+            if unanswered is not None and isinstance(exc, eis_fetch.Unanswered):
+                unanswered.append(url)
             failed.append("%s — %s" % (url, str(exc)[:200]))
             say("  FAILED %s — %s" % (pid, str(exc)[:100]))
             continue
@@ -582,8 +590,9 @@ def main(argv=None):
     else:
         say("batch of %d target(s)" % len(targets))
     sections = eis_fetch.SECTIONS[:1] if args.skip_archive else None
+    unanswered = []
     done, failed, withdrawn = run(targets, args.out, args.llm_max_files, sections=sections,
-                                  uuids=uuids, rules=rules)
+                                  uuids=uuids, rules=rules, unanswered=unanswered)
     # The WHOLE day's targets, not this shard's slice — `whole_list` is the list before it
     # was split, which is exactly what a reader needs to tell a short day from a full one.
     write_accounts(args.out, whole_list, failed, withdrawn)
@@ -591,6 +600,15 @@ def main(argv=None):
     # everything else, and a caller that treated this as total failure would throw it away.
     # A tender EIS itself says has nothing to show is weaker still: `failed` alone decides
     # this, so a shard whose whole slice turned out withdrawn exits 0 — settled, not short.
+    #
+    # NOTHING READ AND EVERY FAILURE AN ADDRESS EIS NEVER ANSWERED is the runner, not the
+    # tenders: EIS can stop answering an address after `probe` passed. Exit 3 says so, and
+    # the workflow hands the shard to the next draw instead of turning the run red. Seen on
+    # 2026-12-01, 04, 05 and 06: one draw read 0 of 5 to 13, the next draw read them all.
+    if not done and failed and len(unanswered) == len(failed):
+        print("EIS did not answer this address for any of the %d target(s) — the address is "
+              "refused, not the tenders" % len(failed), file=sys.stderr)
+        return EXIT_REFUSED
     return 0 if done else (1 if failed else 0)
 
 
