@@ -461,6 +461,7 @@ def run(targets, out, llm_max_files=None, workers=1, sections=None, uuids=None, 
         h.start()
 
     started = time.time()
+    silent = 0
     for position, target in enumerate(targets, 1):
         try:
             url = as_url(target)
@@ -494,13 +495,16 @@ def run(targets, out, llm_max_files=None, workers=1, sections=None, uuids=None, 
             say("  WITHDRAWN %s — %s" % (pid, str(exc)[:100]))
             continue
         except eis_fetch.Fail as exc:
-            if unanswered is not None and isinstance(exc, eis_fetch.Unanswered):
-                unanswered.append(url)
+            if isinstance(exc, eis_fetch.Unanswered):
+                silent += 1
+                if unanswered is not None:
+                    unanswered.append(url)
             failed.append("%s — %s" % (url, str(exc)[:200]))
             say("  FAILED %s — %s" % (pid, str(exc)[:100]))
-            if hand_on and unanswered is not None and len(unanswered) == position >= hand_on:
+            if hand_on and silent == position >= hand_on:
                 rest = targets[position:]
-                unanswered += [str(target) for target in rest]
+                if unanswered is not None:
+                    unanswered += [str(target) for target in rest]
                 failed += ["%s — not asked: EIS answered none of the first %d" % (target, position)
                            for target in rest]
                 say("EIS answered none of the first %d — %d target(s) left unasked" % (position, len(rest)))
