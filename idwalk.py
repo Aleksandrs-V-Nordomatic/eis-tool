@@ -34,6 +34,9 @@ import eis_fetch
 import eis_page
 import idspace
 
+# An address EIS refuses costs about sixteen seconds an id, half an hour for one runner's share.
+SILENT_AFTER = 10
+
 
 def say(line):
     """Progress goes to stderr; stdout carries the target list and nothing else."""
@@ -143,6 +146,9 @@ def main(argv=None):
             break
         if answer == UNREACHABLE:
             unanswered += 1
+            if unanswered == SILENT_AFTER and not probes:
+                stopped = "EIS answered none of the first %d id(s) on this address" % unanswered
+                break
             continue
         probes[pid] = answer == PUBLISHED
         if answer == PUBLISHED:

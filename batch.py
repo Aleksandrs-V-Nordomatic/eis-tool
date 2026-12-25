@@ -412,12 +412,14 @@ def write_accounts(out, day_targets, failed, withdrawn):
 
 
 def run(targets, out, llm_max_files=None, workers=1, sections=None, uuids=None, rules=None,
-        unanswered=None):
+        unanswered=None, hand_on=0):
     """Download in order, post-process behind it. Returns (done, failed).
 
     `rules` is the document rules file as a dict; None takes every file of every record.
     `unanswered`, a list when given, also receives the URL of every target EIS did not answer
-    at all (`eis_fetch.Unanswered`); those stay in `failed` as well."""
+    at all (`eis_fetch.Unanswered`); those stay in `failed` as well.
+    `hand_on` ends the asking when EIS answered none of the first that many targets: the rest go
+    down as failed and unanswered without six attempts each. 0 asks for every target."""
     out = os.path.abspath(out)
     os.makedirs(out, exist_ok=True)
     work = queue_mod.Queue()
@@ -459,6 +461,7 @@ def run(targets, out, llm_max_files=None, workers=1, sections=None, uuids=None, 
         h.start()
 
     started = time.time()
+    silent = 0
     for position, target in enumerate(targets, 1):
         try:
             url = as_url(target)
@@ -492,10 +495,20 @@ def run(targets, out, llm_max_files=None, workers=1, sections=None, uuids=None, 
             say("  WITHDRAWN %s — %s" % (pid, str(exc)[:100]))
             continue
         except eis_fetch.Fail as exc:
-            if unanswered is not None and isinstance(exc, eis_fetch.Unanswered):
-                unanswered.append(url)
+            if isinstance(exc, eis_fetch.Unanswered):
+                silent += 1
+                if unanswered is not None:
+                    unanswered.append(url)
             failed.append("%s — %s" % (url, str(exc)[:200]))
             say("  FAILED %s — %s" % (pid, str(exc)[:100]))
+            if hand_on and silent == position >= hand_on:
+                rest = targets[position:]
+                if unanswered is not None:
+                    unanswered += [str(target) for target in rest]
+                failed += ["%s — not asked: EIS answered none of the first %d" % (target, position)
+                           for target in rest]
+                say("EIS answered none of the first %d — %d target(s) left unasked" % (position, len(rest)))
+                break
             continue
         except Exception as exc:
             failed.append("%s — %s" % (url, str(exc)[:200]))
@@ -545,6 +558,9 @@ def main(argv=None):
                     help="take only the governing documents, not superseded ones")
     ap.add_argument("--no-policy-gate", "--no-cpv-gate", dest="no_gate", action="store_true",
                     help="ignore EIS_POLICY and fetch every discovered notice")
+    ap.add_argument("--hand-on", type=int, default=0, metavar="N",
+                    help="stop asking when EIS answered none of the first N targets, for a "
+                         "caller that has another address to hand the shard to")
     ap.add_argument("--rules", help="read the document rules from this file instead of the "
                                     "library's kit")
     args = ap.parse_args(argv)
@@ -592,7 +608,8 @@ def main(argv=None):
     sections = eis_fetch.SECTIONS[:1] if args.skip_archive else None
     unanswered = []
     done, failed, withdrawn = run(targets, args.out, args.llm_max_files, sections=sections,
-                                  uuids=uuids, rules=rules, unanswered=unanswered)
+                                  uuids=uuids, rules=rules, unanswered=unanswered,
+                                  hand_on=args.hand_on)
     # The WHOLE day's targets, not this shard's slice — `whole_list` is the list before it
     # was split, which is exactly what a reader needs to tell a short day from a full one.
     write_accounts(args.out, whole_list, failed, withdrawn)

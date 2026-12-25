@@ -409,6 +409,11 @@ and the next draw fetches the shard from another address. The last draw has nobo
 exit 3 stays red there. A shard that read even one tender, or failed one any other way, exits as
 before.
 
+**A silent address is left early.** With `--hand-on 2`, which the workflow passes before the last
+draw, `batch.py` stops when EIS answered none of the first two targets: the rest go down as not asked
+and the shard is handed on after about thirteen minutes. The last draw asks for every target. The id
+walk stops after ten ids without one answer, and its ids stay for the next run.
+
 ## Scans, and the account this does not need
 
 There is no model in extraction. `assist.py` is a quarantined fallback that reads **only**
