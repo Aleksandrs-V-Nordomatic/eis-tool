@@ -217,8 +217,12 @@ jobs:
           # every tender. On the last draw nobody is left to take it, so it stays red.
           # LAST_DRAW is the number of draws eis-shard-chain.yml chains.
           LAST_DRAW=3
+          # Two silent tenders are thirteen minutes; a whole shard was seventy-three on 2026-12-25,
+          # and the night that waited for it gave the day up. The last draw asks for every one.
+          HAND_ON=""
+          [ "${{ inputs.draw }}" -lt "$LAST_DRAW" ] && HAND_ON="--hand-on 2"
           set +e
-          python3 batch.py --out packs $ARCH $NAMED $WINDOW \
+          python3 batch.py --out packs $ARCH $NAMED $WINDOW $HAND_ON \
             --llm-max-files "${{ inputs.llm_max_files }}" \
             --shard ${{ inputs.shard }} --of ${{ inputs.shards }}
           code=$?
