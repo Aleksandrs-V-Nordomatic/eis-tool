@@ -123,6 +123,10 @@ class Unanswered(Fail):
     """
 
 
+class NoFiles(Fail):
+    """EIS shows a document record with an empty file list: published, with nothing attached."""
+
+
 class Withdrawn(Fail):
     """EIS itself says there is nothing here — not this tool failing to reach it.
 
@@ -459,7 +463,11 @@ def record_zip(curl, pid, record, workdir):
 
 
 def list_files(curl, pid, record, token):
-    """Fallback route: open the document and read the physical files inside it."""
+    """Fallback route: open the document and read the physical files inside it.
+
+    Raises `NoFiles` when EIS shows the document with an empty file list, and `Fail` when the
+    page carries no list at all, which says nothing about the files.
+    """
     payload = {"Id": record["id"], "FileId": None,
                "DocumentLinkTypeCode": record["document_link_type_code"],
                "ParentObjectTypeCode": "", "ParentId": None, "ParentIdentifier": None,
@@ -469,7 +477,9 @@ def list_files(curl, pid, record, token):
         raise Fail("ViewDocument refused record %s: %s" % (record["id"], body[:200]))
     files = embedded_array(body, "ViewDocumentModel_Files_items")
     if not files:
-        raise Fail("record %s returned no files and no record zip" % record["id"])
+        empty = re.search(r"\bViewDocumentModel_Files_items\s*=\s*\[\s*\]", body)
+        raise (NoFiles if empty else Fail)(
+            "record %s returned no files and no record zip" % record["id"])
     return [{"file_id": f.get("Id"), "name": (f.get("Title") or "").strip(),
              "type_code": f.get("TypeCode")} for f in files]
 
@@ -579,8 +589,9 @@ def take_kept(curl, pid, record, token, dest_dir, seen, workdir, rules):
               % (record["id"], str(exc)[:80]), flush=True)
         zip_path = record_zip(curl, pid, record, workdir)
         if not zip_path:
-            raise Fail("record %s: files could not be listed (%s) and EIS gave no record "
-                       "archive either" % (record["id"], str(exc)[:120]))
+            raise (NoFiles if isinstance(exc, NoFiles) else Fail)(
+                "record %s: files could not be listed (%s) and EIS gave no record "
+                "archive either" % (record["id"], str(exc)[:120]))
         files = unpack_record_zip(zip_path, dest_dir, record, seen, workdir,
                                   rules=rules, skipped=skipped)
         for f in files:
@@ -747,12 +758,22 @@ def fetch(url, out_dir, sections=None, register_uuid=None, rules=None):
             time.sleep(pause_for(last_bytes))
         fetched += 1
         dest_dir = os.path.join(docs_dir, record["section"])
-        if sorter is None:
-            files, method = take_record(curl, pid, record, token, dest_dir, seen, workdir)
-            skipped = []
-        else:
-            files, method, skipped = take_kept(curl, pid, record, token, dest_dir, seen,
-                                               workdir, sorter)
+        try:
+            if sorter is None:
+                files, method = take_record(curl, pid, record, token, dest_dir, seen, workdir)
+                skipped = []
+            else:
+                files, method, skipped = take_kept(curl, pid, record, token, dest_dir, seen,
+                                                   workdir, sorter)
+        except NoFiles:
+            # The buyer published a title with nothing attached. Failing the tender on it hid
+            # every later record: procurement 186669 was not read from 18 to 24 Dec 2026, and its
+            # new deadline stood on the page all that time.
+            print("  record %-9s no files on EIS — listed as withheld  %s"
+                  % (record["id"], record["title"][:48]), flush=True)
+            withheld.append(record)
+            last_bytes = 0
+            continue
         if not files and not skipped:
             raise Fail("record %s produced no files by either route" % record["id"])
         entry = dict(record, download_method=method, files=[
@@ -767,6 +788,8 @@ def fetch(url, out_dir, sections=None, register_uuid=None, rules=None):
               flush=True)
 
     shutil.rmtree(workdir, ignore_errors=True)
+    if not manifest:
+        raise Fail("no record on %s holds a file" % page_url)
 
     # EVERYTHING NOT READ, IN ONE LIST. Records of the archive section, files of an actual
     # record, and members of a record archive the rules skipped, each with its kind and the

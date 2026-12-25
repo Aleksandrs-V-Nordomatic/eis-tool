@@ -335,6 +335,12 @@ would agree with it. A tender that looks downloaded and is not
 is worse than one that plainly failed, because only the second gets fixed. The journal
 makes an interrupted run cheap to resume; it does not lower that bar.
 
+A document record EIS publishes with an empty file list is not a missing file. When the record's
+own page carries `ViewDocumentModel_Files_items = []` and EIS gives no archive for it, the record is
+named in the manifest's `withheld_records`, like one whose page offers no download, and the rest of
+the tender is fetched. A page without that list still fails the tender, and so does a tender where
+no record holds a file.
+
 **Nothing is dropped on a guess about importance.** Usefulness is never judged — that
 would need a model. Each file is classified only by whether a decoder recovered characters
 from it. Everything readable is extracted in full; everything else is listed by name, size
